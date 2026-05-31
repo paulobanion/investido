@@ -60,7 +60,7 @@ function LoginScreen({ onEnter }) {
     <div style={{
       position: 'relative', minHeight: '100dvh', display: 'flex', flexDirection: 'column',
       background: `linear-gradient(180deg, #05262B 0%, #073034 42%, #0A3E40 76%, #0C4A47 100%)`,
-      color: SC.txt, fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+      color: SC.txt, fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
       paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0px)',
     }}>
       <div style={triMesh}/>
@@ -200,7 +200,7 @@ function EntradaScreen({ onInvest, onLogout }) {
     <div style={{
       position: 'relative', minHeight: '100dvh', display: 'flex', flexDirection: 'column',
       background: `linear-gradient(180deg, #05262B 0%, #073034 42%, #0A3E40 76%, #0C4A47 100%)`, color: SC.txt,
-      fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+      fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
     }}>
 
       {/* Top bar escura: logo + ícones */}
@@ -350,7 +350,7 @@ function FingerprintSheet() {
       position: 'absolute', inset: 0, zIndex: 50,
       display: 'flex', flexDirection: 'column', justifyContent: 'flex-end',
       background: 'rgba(2,14,14,0.55)', animation: 'scFade 0.25s ease',
-      fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+      fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
     }}>
       <div style={{
         background: 'rgba(28,40,40,0.97)', borderRadius: '22px 22px 0 0',

@@ -275,7 +275,7 @@ function App({ onHome }) {
       {/* ── HOME (sempre montado) ── */}
       <div style={{
         display: view === 'extrato' ? 'none' : 'block',
-        background: SI.bg, fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+        background: SI.bg, fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
         color: SI.textDark,
         paddingBottom: 'env(safe-area-inset-bottom, 80px)',
       }}>
@@ -475,7 +475,7 @@ function App({ onHome }) {
         <div style={{
           position: 'absolute', inset: 0, zIndex: 20,
           background: SI.bg, overflowY: 'auto', overflowX: 'hidden',
-          fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+          fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
           WebkitOverflowScrolling: 'touch',
         }}>
           <ExtratoScreen
@@ -536,7 +536,7 @@ function ExtratoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, 
 
   return (
     <div style={{
-      background: SI.bg, fontFamily: "'Inter', -apple-system, system-ui, sans-serif",
+      background: SI.bg, fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
       color: SI.textDark, paddingBottom: 'env(safe-area-inset-bottom, 24px)',
     }}>
       {/* Cabeçalho — seta mês anterior | logo+mês | seta mês seguinte */}
