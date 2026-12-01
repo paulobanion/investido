@@ -56,6 +56,79 @@ function saveRendimentos(year, month, data) {
   try { localStorage.setItem(mkKey(year, month, 'rend'), JSON.stringify(data)); } catch {}
 }
 
+// ─── Extrato Consolidado: IR = 15% sobre o rendimento acumulado ───
+const IR_RATE = 0.15;
+
+// ─── Rendimento acumulado (início 07/2021) ───
+// Antes de dez/2026: valor fixo. A partir de dez/2026: soma o rendimento de cada mês.
+// Um valor editado (lápis) vale para aquele mês e os seguintes continuam a partir dele.
+const ACUM_BASE  = 13596.00;
+const ACUM_START = { year: 2026, month: 11 }; // dezembro/2026 (month é 0-based)
+
+// Só grava quando o usuário alterou; null remove (volta ao automático)
+function loadAcum(year, month) {
+  try {
+    const raw = localStorage.getItem(mkKey(year, month, 'acum'));
+    if (raw === null) return null;
+    const n = Number(JSON.parse(raw));
+    return isFinite(n) && n >= 0 ? n : null;
+  } catch { return null; }
+}
+
+function saveAcum(year, month, value) {
+  try {
+    if (value === null || value === undefined) localStorage.removeItem(mkKey(year, month, 'acum'));
+    else localStorage.setItem(mkKey(year, month, 'acum'), JSON.stringify(value));
+  } catch {}
+}
+
+// Valores editados no Extrato Consolidado ('atual' e 'ir'); null remove (volta ao automático)
+function loadNum(year, month, type) {
+  try {
+    const raw = localStorage.getItem(mkKey(year, month, type));
+    if (raw === null) return null;
+    const n = Number(JSON.parse(raw));
+    return isFinite(n) && n >= 0 ? n : null;
+  } catch { return null; }
+}
+
+function saveNum(year, month, type, value) {
+  try {
+    if (value === null || value === undefined) localStorage.removeItem(mkKey(year, month, type));
+    else localStorage.setItem(mkKey(year, month, type), JSON.stringify(value));
+  } catch {}
+}
+
+function acumulado(year, monthIdx, currentMonthYield, currentOverride) {
+  let acc = ACUM_BASE;
+  let y = 2026, m = 0;
+  while (y < year || (y === year && m <= monthIdx)) {
+    const isCur = (y === year && m === monthIdx);
+    const ov = isCur ? currentOverride : loadAcum(y, m);
+    if (ov !== null && ov !== undefined) {
+      acc = ov;
+    } else if (y > ACUM_START.year || (y === ACUM_START.year && m >= ACUM_START.month)) {
+      acc += isCur
+        ? currentMonthYield
+        : loadItems(y, m).reduce((t, i) => t + (Number(i.monthlyYield) || 0), 0);
+    }
+    acc = Math.round(acc * 100) / 100;
+    m += 1;
+    if (m === 12) { m = 0; y += 1; }
+  }
+  return acc;
+}
+
+// "1.585,00" | "R$ 1585,5" | "1585.50" -> número (ou null se inválido)
+function parseBRL(txt) {
+  const s = String(txt).replace(/[^\d,.]/g, '');
+  if (!s) return null;
+  const n = (!s.includes(',') && /\.\d{1,2}$/.test(s))
+    ? parseFloat(s)
+    : parseFloat(s.replace(/\./g, '').replace(',', '.'));
+  return isFinite(n) && n >= 0 ? n : null;
+}
+
 // ─── Backup helpers ────────────────────────────────────────────
 function exportBackup() {
   const backup = {};
@@ -274,7 +347,7 @@ function App({ onHome }) {
     <React.Fragment>
       {/* ── HOME (sempre montado) ── */}
       <div style={{
-        display: view === 'extrato' ? 'none' : 'block',
+        display: view !== 'home' ? 'none' : 'block',
         background: SI.bg, fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
         color: SI.textDark,
         paddingBottom: 'env(safe-area-inset-bottom, 80px)',
@@ -353,7 +426,7 @@ function App({ onHome }) {
         </div>
 
         {/* Quick actions */}
-        <QuickActions onAdd={openAdd} onExtrato={() => setView('extrato')} investimentosAtivo={true}/>
+        <QuickActions onAdd={openAdd} onExtrato={() => setView('extrato')} onConsolidado={() => setView('consolidado')} investimentosAtivo={true}/>
 
         {/* Alocação */}
         <div style={{ ...cardStyle, marginTop: 12 }}>
@@ -487,6 +560,30 @@ function App({ onHome }) {
             onGear={() => setShowBackup(true)}
             onHome={onHome}
             prevMonth={prevMonth} nextMonth={nextMonth}
+            onConsolidado={() => setView('consolidado')}
+          />
+          {showBackup && <BackupModal onClose={() => setShowBackup(false)}/>}
+        </div>
+      )}
+
+      {/* ── EXTRATO CONSOLIDADO (sobreposto, montado quando ativo) ── */}
+      {view === 'consolidado' && (
+        <div style={{
+          position: 'absolute', inset: 0, zIndex: 20,
+          background: SI.bg, overflowY: 'auto', overflowX: 'hidden',
+          fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
+          WebkitOverflowScrolling: 'touch',
+        }}>
+          <ConsolidadoScreen
+            year={year} monthIdx={monthIdx}
+            total={total} monthYield={monthYield} yearPct={yearPct}
+            overrides={overrides} setOverrides={setOverrides}
+            visible={visible} onToggleVisible={() => setVisible(v => !v)}
+            onBack={() => setView('home')}
+            onGear={() => setShowBackup(true)}
+            onHome={onHome}
+            prevMonth={prevMonth} nextMonth={nextMonth}
+            onExtrato={() => setView('extrato')}
           />
           {showBackup && <BackupModal onClose={() => setShowBackup(false)}/>}
         </div>
@@ -496,11 +593,12 @@ function App({ onHome }) {
 }
 
 // ─── Tela de Extrato ───────────────────────────────────────────
-function ExtratoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, setOverrides, visible, onToggleVisible, onBack, onGear, onHome, prevMonth, nextMonth }) {
+function ExtratoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, setOverrides, visible, onToggleVisible, onBack, onGear, onHome, prevMonth, nextMonth, onConsolidado }) {
   const [rends, setRends] = useState(() => loadRendimentos(year, monthIdx));
   const [sheet, setSheet] = useState(null);
 
   useEffect(() => { saveRendimentos(year, monthIdx, rends); }, [rends, year, monthIdx]);
+
 
   const groups = useMemo(() => {
     const map = new Map();
@@ -607,7 +705,7 @@ function ExtratoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, 
       </div>
 
       {/* Quick actions — igual à home, mas "Extrato" desabilitado pois já estamos nele */}
-      <QuickActions onAdd={openAdd} onExtrato={null} extratoAtivo={true} onInvestimentos={onBack}/>
+      <QuickActions onAdd={openAdd} onExtrato={null} extratoAtivo={true} onInvestimentos={onBack} onConsolidado={onConsolidado}/>
 
       {/* Lista rendimentos */}
       <div style={{ ...cardStyle, marginTop: 12, marginBottom: 96 }}>
@@ -670,6 +768,162 @@ function ExtratoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, 
           />
         )}
       </BottomSheet>
+    </div>
+  );
+}
+
+// ─── Tela de Extrato Consolidado ───────────────────────────────
+function ConsolidadoScreen({ year, monthIdx, total, monthYield, yearPct, overrides, setOverrides, visible, onToggleVisible, onBack, onGear, onHome, prevMonth, nextMonth, onExtrato }) {
+  // Rendimento acumulado: null = automático; número = valor editado neste mês
+  const [acumOverride, setAcumOverride] = useState(() => loadAcum(year, monthIdx));
+  useEffect(() => { saveAcum(year, monthIdx, acumOverride); }, [acumOverride, year, monthIdx]);
+  const acum = acumulado(year, monthIdx, monthYield, acumOverride);
+  // Valor atual e IR: null = automático; número = valor editado neste mês
+  const [atualOverride, setAtualOverride] = useState(() => loadNum(year, monthIdx, 'atual'));
+  const [irOverride, setIrOverride] = useState(() => loadNum(year, monthIdx, 'ir'));
+  useEffect(() => { saveNum(year, monthIdx, 'atual', atualOverride); }, [atualOverride, year, monthIdx]);
+  useEffect(() => { saveNum(year, monthIdx, 'ir', irOverride); }, [irOverride, year, monthIdx]);
+  const valorAtual = atualOverride ?? total;
+  const ir = irOverride ?? Math.round(acum * IR_RATE * 100) / 100;
+  const liquido = valorAtual > 0 ? valorAtual - ir : 0;
+  const cents = (n) => Math.round(n * 100);
+
+  return (
+    <div style={{
+      background: SI.bg, fontFamily: "'SicoobSans', -apple-system, system-ui, sans-serif",
+      color: SI.textDark, paddingBottom: 'env(safe-area-inset-bottom, 24px)',
+    }}>
+      {/* Cabeçalho — seta mês anterior | logo+mês | seta mês seguinte */}
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '20px 16px 14px', minHeight: 84, gap: 8,
+      }}>
+        <button style={{ ...iconBtn, opacity: (year === 2026 && monthIdx === 0) ? 0.25 : 1 }} aria-label="Mês anterior" onClick={prevMonth} disabled={year === 2026 && monthIdx === 0}><Icon.Back/></button>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+          <img src="logo.png" alt="Logo" style={{ height: 100, maxWidth: '70%', width: 'auto', objectFit: 'contain' }}/>
+          <div style={{ fontSize: 11, color: SI.teal, fontWeight: 600, letterSpacing: 0.3, marginTop: 1 }}>
+            {MONTHS[monthIdx]} {year}
+          </div>
+        </div>
+        <button style={iconBtn} aria-label="Próximo mês" onClick={nextMonth}>
+          <svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+            <path d="M9 6l6 6-6 6" stroke={SI.textDark} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      {/* Rótulo */}
+      <div style={{ textAlign: 'center', color: SI.teal, fontWeight: 700, fontSize: 17, padding: '6px 0 14px' }}>
+        Extrato Consolidado
+      </div>
+
+      {/* Card total — igual ao home */}
+      <div style={cardStyle}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <button style={{ ...iconBtn, marginTop: 2 }} aria-label="Tela de entrada" onClick={onHome}>
+            <Icon.Home c={SI.teal}/>
+          </button>
+          <div style={{ flex: 1 }}>
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 22, color: SI.textDark, fontWeight: 500, letterSpacing: -0.2 }}>Total Investido</div>
+              <div style={{ fontSize: 12, color: SI.textMute, marginTop: 2 }}>Aplicações + rendimentos</div>
+            </div>
+          </div>
+          <button style={{ ...iconBtn, marginTop: 2 }} onClick={onGear}><Icon.Gear/></button>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 14, padding: '0 4px' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+            <span style={{ fontSize: 15, color: SI.textMid, fontWeight: 500 }}>R$</span>
+            <span style={{ fontSize: 38, fontWeight: 700, color: SI.greenPrimary, letterSpacing: -1, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+              {visible ? formatBRL(total) : '••••••'}
+            </span>
+          </div>
+          <button onClick={onToggleVisible} style={iconBtn}>
+            {visible ? <Icon.EyeOff/> : <Icon.Eye/>}
+          </button>
+        </div>
+        <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${SI.border}`, display: 'grid', gap: 8 }}>
+          <EditableRow
+            label="Rentabilidade do mês"
+            value={overrides.monthYieldText ?? `R$ ${formatBRL(monthYield)}`}
+            hasOverride={!!overrides.monthYieldText}
+            masked={!visible}
+            onSave={(v) => setOverrides(o => ({ ...o, monthYieldText: v || null }))}
+          />
+          <EditableRow
+            label="Desempenho no ano"
+            value={overrides.yearText ?? `${yearPct.toFixed(0)}% poup.`}
+            hasOverride={!!overrides.yearText}
+            masked={!visible}
+            onSave={(v) => setOverrides(o => ({ ...o, yearText: v || null }))}
+          />
+        </div>
+      </div>
+
+      <QuickActions onExtrato={onExtrato} onInvestimentos={onBack} consolidadoAtivo={true}/>
+
+      {/* Extrato Consolidado */}
+      <div style={{ ...cardStyle, marginTop: 12, marginBottom: 40 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+          <div style={{ fontSize: 17, fontWeight: 700, color: SI.textDark }}>Extrato Consolidado</div>
+          <div style={{ fontSize: 12, color: SI.textMute }}>{MONTHS[monthIdx]} {year}</div>
+        </div>
+
+        <div style={{ display: 'grid', gap: 10 }}>
+          <EditableRow
+            label="Valor atual"
+            value={`R$ ${formatBRL(valorAtual)}`}
+            hasOverride={atualOverride !== null}
+            masked={!visible}
+            onSave={(v) => {
+              if (!v) { setAtualOverride(null); return; }
+              const n = parseBRL(v);
+              if (n === null || cents(n) === cents(valorAtual)) return;
+              setAtualOverride(n);
+            }}
+          />
+          <EditableRow
+            label="Rendimento acumulado"
+            sub="início 07/2021"
+            value={`R$ ${formatBRL(acum)}`}
+            hasOverride={acumOverride !== null}
+            masked={!visible}
+            onSave={(v) => {
+              if (!v) { setAcumOverride(null); return; }
+              const n = parseBRL(v);
+              if (n === null || Math.round(n * 100) === Math.round(acum * 100)) return;
+              setAcumOverride(n);
+            }}
+          />
+          <EditableRow
+            label="(−) Imposto de Renda 15%"
+            sub={irOverride !== null ? 'valor editado' : 'sobre o rendimento acumulado'}
+            value={`R$ ${formatBRL(ir)}`}
+            hasOverride={irOverride !== null}
+            masked={!visible}
+            onSave={(v) => {
+              if (!v) { setIrOverride(null); return; }
+              const n = parseBRL(v);
+              if (n === null || cents(n) === cents(ir)) return;
+              setIrOverride(n);
+            }}
+          />
+        </div>
+
+        <div style={{
+          marginTop: 14, paddingTop: 14, borderTop: `1px solid ${SI.border}`,
+          display: 'flex', alignItems: 'baseline', justifyContent: 'space-between',
+        }}>
+          <span style={{ fontSize: 15, color: SI.textMid, fontWeight: 500 }}>Valor líquido</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+            <span style={{ fontSize: 15, color: SI.textMid, fontWeight: 500 }}>R$</span>
+            <span style={{ fontSize: 30, fontWeight: 700, color: SI.greenPrimary, letterSpacing: -0.6, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
+              {visible ? formatBRL(liquido) : '••••••'}
+            </span>
+          </div>
+        </div>
+      </div>
+
     </div>
   );
 }
@@ -762,7 +1016,7 @@ const cardStyle = {
   boxShadow: '0 2px 10px rgba(16, 40, 26, 0.04)',
 };
 
-function EditableRow({ label, value, hasOverride, masked, onSave }) {
+function EditableRow({ label, sub, value, hasOverride, masked, onSave }) {
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
   const inputRef = React.useRef(null);
@@ -771,7 +1025,10 @@ function EditableRow({ label, value, hasOverride, masked, onSave }) {
   function cancel() { setEditing(false); }
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 14, color: SI.teal }}>{label}</span>
+      <div>
+        <span style={{ fontSize: 14, color: SI.teal }}>{label}</span>
+        {sub && <div style={{ fontSize: 11, color: SI.textMute, marginTop: 1 }}>{sub}</div>}
+      </div>
       {editing ? (
         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <input ref={inputRef} value={draft} onChange={e => setDraft(e.target.value)}
@@ -797,13 +1054,24 @@ function EditableRow({ label, value, hasOverride, masked, onSave }) {
   );
 }
 
-function QuickActions({ onAdd, onExtrato, extratoAtivo, onInvestimentos, investimentosAtivo }) {
+// Ícone do botão "Extrato Consolidado" (definido aqui para não depender de outro arquivo)
+function ConsolIcon({ s = 22, c = '#7AB648' }) {
+  return (
+    <svg width={s} height={s} viewBox="0 0 24 24" fill="none">
+      <path d="M6 3h12a1 1 0 011 1v16a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke={c} strokeWidth="1.8" strokeLinejoin="round"/>
+      <path d="M8 8h8M8 12h8M8 16h4" stroke={c} strokeWidth="1.8" strokeLinecap="round"/>
+    </svg>
+  );
+}
+
+function QuickActions({ onAdd, onExtrato, extratoAtivo, onInvestimentos, investimentosAtivo, onConsolidado, consolidadoAtivo }) {
   const tiles = [
     { icon: <Icon.TrendUp c={investimentosAtivo ? SI.teal : SI.greenPrimary}/>, label: 'Investimentos', onClick: onInvestimentos, active: investimentosAtivo },
     { icon: <Icon.Chart c={SI.olive}/>, label: 'Home Broker' },
     { icon: <Icon.Doc c={SI.greenPrimary}/>, label: 'Guia do\nInvestidor' },
     { icon: <Icon.Calc c={SI.greenPrimary}/>, label: 'Simulador' },
     { icon: <Icon.Wallet c={extratoAtivo ? SI.teal : SI.olive}/>, label: 'Extrato', onClick: onExtrato, active: extratoAtivo },
+    { icon: <ConsolIcon c={consolidadoAtivo ? SI.teal : SI.greenPrimary}/>, label: 'Extrato\nConsolidado', onClick: onConsolidado, active: consolidadoAtivo },
   ];
   return (
     <div style={{ marginTop: 14 }}>
@@ -825,7 +1093,7 @@ function QuickActions({ onAdd, onExtrato, extratoAtivo, onInvestimentos, investi
         ))}
       </div>
       <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginTop: 10 }}>
-        {[0,1,2,3,4].map(i => (
+        {tiles.map((_, i) => (
           <span key={i} style={{ width: i===0?18:6, height: 6, borderRadius: 4, background: i===0?SI.teal:'#D9E1DC', transition: 'width 0.2s' }}/>
         ))}
       </div>
